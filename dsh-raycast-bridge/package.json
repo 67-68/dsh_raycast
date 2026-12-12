@@ -1,0 +1,11 @@
+{
+  "name": "dsh-raycast-bridge",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "lib/index.js",
+  "description": "Loopback HTTP bridge for Raycast and external scripts to control DSH sessions",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-api-session-controller": "*"
+  }
+}
