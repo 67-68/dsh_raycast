@@ -17,14 +17,16 @@ export default function SearchChatCommand() {
   const [searchText, setSearchText] = useState("");
   const [filterMode, setFilterMode] = useState<SessionFilterMode>("week_active");
   const [isLoading, setIsLoading] = useState(true);
+  const [indexing, setIndexing] = useState(false);
   const { push } = useNavigation();
 
   // 从后端获取会话列表（含内容搜索查询）
   const load = async (mode: SessionFilterMode, query?: string) => {
     setIsLoading(true);
     try {
-      const items = await fetchSessions({ filterMode: mode, query });
-      setSessions(items);
+      const result = await fetchSessions({ filterMode: mode, query });
+      setSessions(result.items);
+      setIndexing(result.indexing);
     } catch (err: any) {
       showToast({
         style: Toast.Style.Failure,
@@ -50,6 +52,15 @@ export default function SearchChatCommand() {
     return () => clearTimeout(handler);
   }, [searchText]);
 
+  // 索引仍在构建时，短暂轮询以便命中结果自动浮现
+  useEffect(() => {
+    if (!indexing || !searchText.trim()) return;
+    const timer = setTimeout(() => {
+      load(filterMode, searchText);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [indexing, searchText, filterMode]);
+
   // 客户端智能多词匹配过滤：
   // 提取用户输入中的所有关键词，支持跨元数据匹配（包含标题、ID、目录、工作区、以及后端全文检索返回的 snippet）
   const filteredSessions = useMemo(() => {
@@ -59,6 +70,9 @@ export default function SearchChatCommand() {
     const keywords = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
 
     return sessions.filter((s) => {
+      // 后端内容检索已命中的项直接保留
+      if (s.matched) return true;
+
       const targetText = [
         s.title || "",
         s.sessionId || "",
@@ -91,7 +105,11 @@ export default function SearchChatCommand() {
   return (
     <List
       isLoading={isLoading}
-      searchBarPlaceholder="搜索对话（标题、ID、目录、工作区或对话具体内容，如'Search DSH Chat'）..."
+      searchBarPlaceholder={
+        indexing
+          ? "正在建立会话内容索引…（首次搜索需要一点时间）"
+          : "搜索对话（标题、ID、目录、工作区或对话正文）..."
+      }
       onSearchTextChange={setSearchText}
       searchBarAccessory={
         <List.Dropdown
@@ -159,9 +177,22 @@ export default function SearchChatCommand() {
               ? `📁 ${item.cwd.split("/").pop()}`
               : undefined;
 
+            // 搜索关键字（供 Raycast 本地 Fuzzy Search 命中）
+            const keywords = [
+              item.title,
+              item.sessionId,
+              item.cwd || "",
+              item.workspaceTitle || "",
+              item.matchedSnippet || "",
+            ]
+              .join(" ")
+              .split(/\s+/)
+              .filter(Boolean);
+
             return (
               <List.Item
                 key={item.sessionId}
+                keywords={keywords}
                 icon={
                   item.isArchived
                     ? Icon.Box
@@ -187,10 +218,16 @@ export default function SearchChatCommand() {
                       }
                     />
                     <Action.OpenInBrowser
-                      title="在 DSH Web 中打开"
+                      title="在 DSH Web 中打开（侧栏选择该会话）"
                       url={item.dshUrl}
                       icon={Icon.Globe}
                       shortcut={{ modifiers: ["cmd"], key: "o" }}
+                    />
+                    <Action.CopyToClipboard
+                      title="复制会话 ID"
+                      content={item.sessionId}
+                      icon={Icon.Clipboard}
+                      shortcut={{ modifiers: ["cmd", "shift"], key: "c" }}
                     />
 
                     {/* Action 切换筛选范围 */}

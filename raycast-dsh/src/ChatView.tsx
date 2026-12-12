@@ -199,14 +199,18 @@ export function ChatView(props: {
               )
             }
           />
-          {detail?.dshUrl && (
-            <Action.OpenInBrowser
-              title="在 DSH Web 打开对应对话"
-              url={detail.dshUrl}
-              icon={Icon.Globe}
-              shortcut={{ modifiers: ["cmd"], key: "o" }}
-            />
-          )}
+          <Action.OpenInBrowser
+            title="在 DSH Web 中打开（侧栏选择该会话）"
+            url={detail?.dshUrl || "http://127.0.0.1:3080"}
+            icon={Icon.Globe}
+            shortcut={{ modifiers: ["cmd"], key: "o" }}
+          />
+          <Action.CopyToClipboard
+            title="复制会话 ID"
+            content={sessionId}
+            icon={Icon.Clipboard}
+            shortcut={{ modifiers: ["cmd", "shift"], key: "c" }}
+          />
           {models.length > 0 && (
             <ActionPanel.Submenu
               title="切换当前模型"

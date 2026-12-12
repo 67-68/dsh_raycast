@@ -11,7 +11,8 @@ export default function OpenLastChatCommand() {
 
   useEffect(() => {
     fetchSessions()
-      .then((items) => {
+      .then((result) => {
+        const items = result.items;
         if (!items || items.length === 0) {
           setError("没有找到任何历史对话记录。");
           return;

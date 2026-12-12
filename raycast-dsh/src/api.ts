@@ -17,7 +17,14 @@ export interface SessionItem {
   workspaceId?: string | null;
   workspaceTitle?: string;
   matchedSnippet?: string | null;
+  matched?: boolean;
   dshUrl: string;
+}
+
+export interface SessionListResult {
+  items: SessionItem[];
+  indexing: boolean;
+  indexed: number;
 }
 
 export type SessionFilterMode = "week_active" | "all";
@@ -69,7 +76,7 @@ function getBaseUrl(): string {
 export async function fetchSessions(params?: {
   filterMode?: SessionFilterMode;
   query?: string;
-}): Promise<SessionItem[]> {
+}): Promise<SessionListResult> {
   const baseUrl = getBaseUrl();
   const searchParams = new URLSearchParams();
   if (params?.filterMode) searchParams.set("filterMode", params.filterMode);
@@ -80,11 +87,21 @@ export async function fetchSessions(params?: {
   if (!res.ok) {
     throw new Error(`Failed to list sessions: ${res.statusText}`);
   }
-  const data = (await res.json()) as { ok: boolean; items?: SessionItem[]; error?: string };
+  const data = (await res.json()) as {
+    ok: boolean;
+    items?: SessionItem[];
+    indexing?: boolean;
+    indexed?: number;
+    error?: string;
+  };
   if (!data.ok) {
     throw new Error(data.error || "Failed to list sessions");
   }
-  return data.items || [];
+  return {
+    items: data.items || [],
+    indexing: data.indexing === true,
+    indexed: data.indexed || 0,
+  };
 }
 
 /**
