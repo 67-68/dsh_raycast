@@ -41,7 +41,7 @@ export default function SearchChatCommand() {
     load(filterMode, searchText);
   }, [filterMode]);
 
-  // 当用户在搜索框输入时，做简单防抖请求内容搜索
+  // 当用户在搜索框输入时，做防抖请求内容搜索
   useEffect(() => {
     const handler = setTimeout(() => {
       load(filterMode, searchText);
@@ -50,18 +50,28 @@ export default function SearchChatCommand() {
     return () => clearTimeout(handler);
   }, [searchText]);
 
-  // 客户端综合匹配过滤（涵盖对话ID、标题、目录、工作区、以及后端返回的内容匹配片段）
+  // 客户端智能多词匹配过滤：
+  // 提取用户输入中的所有关键词，支持跨元数据匹配（包含标题、ID、目录、工作区、以及后端全文检索返回的 snippet）
   const filteredSessions = useMemo(() => {
-    if (!searchText.trim()) return sessions;
-    const q = searchText.toLowerCase();
+    const trimmed = searchText.trim();
+    if (!trimmed) return sessions;
+
+    const keywords = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+
     return sessions.filter((s) => {
-      return (
-        s.title.toLowerCase().includes(q) ||
-        s.sessionId.toLowerCase().includes(q) ||
-        (s.cwd && s.cwd.toLowerCase().includes(q)) ||
-        (s.workspaceTitle && s.workspaceTitle.toLowerCase().includes(q)) ||
-        (s.matchedSnippet && s.matchedSnippet.toLowerCase().includes(q))
-      );
+      const targetText = [
+        s.title || "",
+        s.sessionId || "",
+        s.cwd || "",
+        s.workspaceTitle || "",
+        s.matchedSnippet || "",
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      // 如果有任意一个字段直接包含了完整 query（或者所有独立关键词均在目标文本中命中）
+      const matchAllKeywords = keywords.every((kw) => targetText.includes(kw));
+      return matchAllKeywords;
     });
   }, [sessions, searchText]);
 
@@ -81,7 +91,7 @@ export default function SearchChatCommand() {
   return (
     <List
       isLoading={isLoading}
-      searchBarPlaceholder="搜索对话（标题、ID、目录、工作区或对话具体内容，如'轮询状态'）..."
+      searchBarPlaceholder="搜索对话（标题、ID、目录、工作区或对话具体内容，如'Search DSH Chat'）..."
       onSearchTextChange={setSearchText}
       searchBarAccessory={
         <List.Dropdown
