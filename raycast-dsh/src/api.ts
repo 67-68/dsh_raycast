@@ -12,11 +12,15 @@ export interface SessionItem {
   updatedAt: number;
   running: boolean;
   blank: boolean;
+  isArchived: boolean;
   cwd?: string;
   workspaceId?: string | null;
   workspaceTitle?: string;
+  matchedSnippet?: string | null;
   dshUrl: string;
 }
+
+export type SessionFilterMode = "week_active" | "all";
 
 export interface ModelOption {
   provider: string;
@@ -60,11 +64,19 @@ function getBaseUrl(): string {
 }
 
 /**
- * 获取所有会话列表（按时间倒序）
+ * 获取会话列表（支持筛选模式与全文检索）
  */
-export async function fetchSessions(): Promise<SessionItem[]> {
+export async function fetchSessions(params?: {
+  filterMode?: SessionFilterMode;
+  query?: string;
+}): Promise<SessionItem[]> {
   const baseUrl = getBaseUrl();
-  const res = await fetch(`${baseUrl}/raycast/sessions`);
+  const searchParams = new URLSearchParams();
+  if (params?.filterMode) searchParams.set("filterMode", params.filterMode);
+  if (params?.query) searchParams.set("q", params.query);
+
+  const url = `${baseUrl}/raycast/sessions?${searchParams.toString()}`;
+  const res = await fetch(url);
   if (!res.ok) {
     throw new Error(`Failed to list sessions: ${res.statusText}`);
   }

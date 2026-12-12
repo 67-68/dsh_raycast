@@ -189,12 +189,32 @@ export function apply(ctx) {
           const workspaceRegistry = ctx.get('workspaceRegistry')
 
           try {
-            // 1. 列出所有活跃会话 /raycast/sessions（排除已归档会话，包含工作区信息）
+            // 1. 列出与检索会话 /raycast/sessions
+            // 支持参数：
+            //   - filterMode: 'week_active' (默认: 一周内活跃 + 未归档) | 'all' (所有会话，包括归档)
+            //   - q: 关键词（若提供，同时检索 sessionController.search 匹配内容并补充匹配 snippet）
             if (pathname === '/raycast/sessions' && req.method === 'GET') {
+              const filterMode = parsedUrl.searchParams.get('filterMode') || 'week_active'
+              const searchQuery = (parsedUrl.searchParams.get('q') || '').trim()
+
               const listRes = await controller.list({}, new AbortController().signal)
               
               // 取得已归档会话集合
               const archivedSet = new Set(workspaceRegistry?.archivedSessionIds || [])
+
+              // 若有 search query，并行做 DSH 内容全文检索
+              /** @type {Map<string, string>} */
+              const contentMatchSnippets = new Map()
+              if (searchQuery) {
+                try {
+                  const searchRes = await controller.search({ query: searchQuery }, new AbortController().signal)
+                  for (const hit of searchRes.items || []) {
+                    contentMatchSnippets.set(hit.sessionId, hit.snippet || '')
+                  }
+                } catch {
+                  // 内容搜索失败时优雅降级，不阻断元数据搜索
+                }
+              }
 
               // 取得所有工作区信息，构建 session -> workspace 映射与 cwd -> workspace 映射
               const sessionToWorkspace = new Map()
@@ -216,11 +236,16 @@ export function apply(ctx) {
                 }
               }
 
+              const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
               const items = []
+
               for (const item of listRes.items || []) {
-                // 排除已归档的会话
-                if (archivedSet.has(item.sessionId)) {
-                  continue
+                const isArchived = archivedSet.has(item.sessionId)
+
+                // 过滤器 1: 'week_active'（一周内活跃 + 未归档）
+                if (filterMode === 'week_active') {
+                  if (isArchived) continue
+                  if (item.updatedAt && item.updatedAt < oneWeekAgo) continue
                 }
 
                 const title =
@@ -234,15 +259,20 @@ export function apply(ctx) {
 
                 const workspaceTitle = ws?.title || (item.cwd ? item.cwd.split('/').pop() : '未分组')
 
+                // 匹配 snippet (来自内容搜索)
+                const contentSnippet = contentMatchSnippets.get(item.sessionId) || null
+
                 items.push({
                   sessionId: item.sessionId,
                   title: String(title),
                   updatedAt: item.updatedAt,
                   running: item.running,
                   blank: item.blank,
+                  isArchived,
                   cwd: item.cwd,
                   workspaceId: ws?.id || null,
                   workspaceTitle,
+                  matchedSnippet: contentSnippet,
                   dshUrl: `http://127.0.0.1:3080/session/${item.sessionId}`,
                 })
               }
@@ -306,7 +336,7 @@ export function apply(ctx) {
               // 读取 session state
               const state = await controller.state({ sessionId }, new AbortController().signal)
 
-              // 关键修复：SessionAddress 规范对象为 { kind: 'session', sessionId }
+              // 规范传入 SessionAddress: { kind: 'session', sessionId }
               const eventsPage = await controller.events(
                 {
                   address: { kind: 'session', sessionId },

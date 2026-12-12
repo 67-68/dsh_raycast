@@ -1,18 +1,29 @@
-import { List, ActionPanel, Action, Icon, useNavigation, showToast, Toast } from "@raycast/api";
+import {
+  List,
+  ActionPanel,
+  Action,
+  Icon,
+  Color,
+  useNavigation,
+  showToast,
+  Toast,
+} from "@raycast/api";
 import { useState, useEffect, useMemo } from "react";
-import { fetchSessions, SessionItem } from "./api";
+import { fetchSessions, SessionItem, SessionFilterMode } from "./api";
 import { ChatView, PromptInputForm } from "./ChatView";
 
 export default function SearchChatCommand() {
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [searchText, setSearchText] = useState("");
+  const [filterMode, setFilterMode] = useState<SessionFilterMode>("week_active");
   const [isLoading, setIsLoading] = useState(true);
   const { push } = useNavigation();
 
-  const load = async () => {
+  // 从后端获取会话列表（含内容搜索查询）
+  const load = async (mode: SessionFilterMode, query?: string) => {
     setIsLoading(true);
     try {
-      const items = await fetchSessions();
+      const items = await fetchSessions({ filterMode: mode, query });
       setSessions(items);
     } catch (err: any) {
       showToast({
@@ -25,11 +36,21 @@ export default function SearchChatCommand() {
     }
   };
 
+  // 初始化加载与切换 Filter 模式时重新拉取
   useEffect(() => {
-    load();
-  }, []);
+    load(filterMode, searchText);
+  }, [filterMode]);
 
-  // 1. 关键词过滤（标题、会话ID、目录、工作区名称）
+  // 当用户在搜索框输入时，做简单防抖请求内容搜索
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      load(filterMode, searchText);
+    }, 350);
+
+    return () => clearTimeout(handler);
+  }, [searchText]);
+
+  // 客户端综合匹配过滤（涵盖对话ID、标题、目录、工作区、以及后端返回的内容匹配片段）
   const filteredSessions = useMemo(() => {
     if (!searchText.trim()) return sessions;
     const q = searchText.toLowerCase();
@@ -38,12 +59,13 @@ export default function SearchChatCommand() {
         s.title.toLowerCase().includes(q) ||
         s.sessionId.toLowerCase().includes(q) ||
         (s.cwd && s.cwd.toLowerCase().includes(q)) ||
-        (s.workspaceTitle && s.workspaceTitle.toLowerCase().includes(q))
+        (s.workspaceTitle && s.workspaceTitle.toLowerCase().includes(q)) ||
+        (s.matchedSnippet && s.matchedSnippet.toLowerCase().includes(q))
       );
     });
   }, [sessions, searchText]);
 
-  // 2. 按工作区分组，同时保留每个分组内按活跃时间倒序（且整个列表保持工作区逻辑分区）
+  // 按工作区分组，分组内按最近活跃时间倒序
   const groupedSessions = useMemo(() => {
     const map = new Map<string, SessionItem[]>();
     for (const item of filteredSessions) {
@@ -53,15 +75,32 @@ export default function SearchChatCommand() {
       }
       map.get(wsName)!.push(item);
     }
-    // 每一个分组内的 item 自身已是 updatedAt 倒序
     return Array.from(map.entries());
   }, [filteredSessions]);
 
   return (
     <List
       isLoading={isLoading}
-      searchBarPlaceholder="搜索 DSH 对话 (标题、会话ID、目录、工作区)..."
+      searchBarPlaceholder="搜索对话（标题、ID、目录、工作区或对话具体内容，如'轮询状态'）..."
       onSearchTextChange={setSearchText}
+      searchBarAccessory={
+        <List.Dropdown
+          tooltip="切换筛选范围"
+          value={filterMode}
+          onChange={(newVal) => setFilterMode(newVal as SessionFilterMode)}
+        >
+          <List.Dropdown.Item
+            title="一周内活跃 + 未归档 (默认)"
+            value="week_active"
+            icon={Icon.Calendar}
+          />
+          <List.Dropdown.Item
+            title="所有对话 (归档 + 不归档)"
+            value="all"
+            icon={Icon.Tray}
+          />
+        </List.Dropdown>
+      }
     >
       {groupedSessions.map(([workspaceName, items]) => (
         <List.Section
@@ -78,23 +117,63 @@ export default function SearchChatCommand() {
                 })
               : "未知时间";
 
+            const accessories: List.Item.Accessory[] = [];
+
+            // 1. 提示是否归档
+            if (item.isArchived) {
+              accessories.push({
+                tag: { value: "已归档", color: Color.SecondaryText },
+                icon: Icon.Box,
+              });
+            } else {
+              accessories.push({
+                tag: { value: "活跃", color: Color.Green },
+              });
+            }
+
+            // 2. 运行状态
+            if (item.running) {
+              accessories.push({
+                tag: { value: "执行中", color: Color.Orange },
+                icon: Icon.Play,
+              });
+            }
+
+            // 3. 更新时间
+            accessories.push({ text: dateStr });
+
+            // 副标题：如果有内容搜索匹配片段则展示内容高亮片段，否则展示工作目录
+            const subtitle = item.matchedSnippet
+              ? `💬 匹配内容: ${item.matchedSnippet.replace(/\s+/g, " ").slice(0, 50)}...`
+              : item.cwd
+              ? `📁 ${item.cwd.split("/").pop()}`
+              : undefined;
+
             return (
               <List.Item
                 key={item.sessionId}
-                icon={item.running ? Icon.Play : Icon.Message}
+                icon={
+                  item.isArchived
+                    ? Icon.Box
+                    : item.running
+                    ? Icon.Play
+                    : Icon.Message
+                }
                 title={item.title || item.sessionId}
-                subtitle={item.cwd ? `📁 ${item.cwd.split("/").pop()}` : undefined}
-                accessories={[
-                  { text: item.running ? "执行中" : "就绪" },
-                  { text: dateStr },
-                ]}
+                subtitle={subtitle}
+                accessories={accessories}
                 actions={
                   <ActionPanel>
                     <Action
                       title="进入对话界面"
                       icon={Icon.Eye}
                       onAction={() =>
-                        push(<ChatView sessionId={item.sessionId} initialTitle={item.title} />)
+                        push(
+                          <ChatView
+                            sessionId={item.sessionId}
+                            initialTitle={item.title}
+                          />
+                        )
                       }
                     />
                     <Action.OpenInBrowser
@@ -103,18 +182,45 @@ export default function SearchChatCommand() {
                       icon={Icon.Globe}
                       shortcut={{ modifiers: ["cmd"], key: "o" }}
                     />
-                    <Action
-                      title="创建新对话"
-                      icon={Icon.Plus}
-                      shortcut={{ modifiers: ["cmd"], key: "n" }}
-                      onAction={() => push(<PromptInputForm />)}
-                    />
-                    <Action
-                      title="刷新列表"
-                      icon={Icon.RotateClockwise}
-                      shortcut={{ modifiers: ["cmd"], key: "r" }}
-                      onAction={load}
-                    />
+
+                    {/* Action 切换筛选范围 */}
+                    <ActionPanel.Section title="筛选预设">
+                      <Action
+                        title={
+                          filterMode === "week_active"
+                            ? "✓ 当前: 一周内活跃 + 未归档"
+                            : "切换到: 一周内活跃 + 未归档"
+                        }
+                        icon={Icon.Calendar}
+                        shortcut={{ modifiers: ["cmd", "shift"], key: "1" }}
+                        onAction={() => setFilterMode("week_active")}
+                      />
+                      <Action
+                        title={
+                          filterMode === "all"
+                            ? "✓ 当前: 所有对话 (归档 + 不归档)"
+                            : "切换到: 所有对话 (归档 + 不归档)"
+                        }
+                        icon={Icon.Tray}
+                        shortcut={{ modifiers: ["cmd", "shift"], key: "2" }}
+                        onAction={() => setFilterMode("all")}
+                      />
+                    </ActionPanel.Section>
+
+                    <ActionPanel.Section>
+                      <Action
+                        title="创建新对话"
+                        icon={Icon.Plus}
+                        shortcut={{ modifiers: ["cmd"], key: "n" }}
+                        onAction={() => push(<PromptInputForm />)}
+                      />
+                      <Action
+                        title="刷新列表"
+                        icon={Icon.RotateClockwise}
+                        shortcut={{ modifiers: ["cmd"], key: "r" }}
+                        onAction={() => load(filterMode, searchText)}
+                      />
+                    </ActionPanel.Section>
                   </ActionPanel>
                 }
               />
