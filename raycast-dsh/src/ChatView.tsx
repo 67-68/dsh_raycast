@@ -54,6 +54,7 @@ export function ChatView(props: {
   const [isLoading, setIsLoading] = useState(true);
   const [models, setModels] = useState<ModelOption[]>([]);
   const [selectedModelKey, setSelectedModelKey] = useState<string>("");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   // 加载模型列表
@@ -74,8 +75,12 @@ export function ChatView(props: {
     try {
       const data = await fetchSessionDetail(sessionId);
       setDetail(data);
+      setErrorMsg(null);
     } catch (err: any) {
-      // 轮询时不反复抛错打扰
+      const msg = err?.message || String(err);
+      if (!detail) {
+        setErrorMsg(msg);
+      }
     } finally {
       if (showLoading) setIsLoading(false);
     }
@@ -98,6 +103,9 @@ export function ChatView(props: {
 
   // 构建 Markdown 消息流
   const renderMarkdown = () => {
+    if (errorMsg) {
+      return `### ⚠️ 加载会话详情失败\n\n> ${errorMsg}\n\n请检查 DSH Web 是否正在运行，或者按 \`⌘ + R\` 重新尝试。`;
+    }
     if (!detail) return "### 正在加载会话详情...";
 
     let md = `# 💬 ${initialTitle || "DSH 会话"} \`(${sessionId.slice(0, 10)}...)\`\n\n`;

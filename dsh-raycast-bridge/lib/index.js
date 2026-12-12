@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 
 export const name = 'dsh-raycast-bridge'
-export const inject = ['webServer', 'sessionController']
+export const inject = ['webServer', 'sessionController', 'workspaceRegistry']
 
 /**
  * 校验请求是否来自回环地址（保护本机安全性）
@@ -186,26 +186,68 @@ export function apply(ctx) {
           const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1:3080')
           const pathname = parsedUrl.pathname
           const controller = boundCtx.sessionController
+          const workspaceRegistry = ctx.get('workspaceRegistry')
 
           try {
-            // 1. 列出所有会话 /raycast/sessions
+            // 1. 列出所有活跃会话 /raycast/sessions（排除已归档会话，包含工作区信息）
             if (pathname === '/raycast/sessions' && req.method === 'GET') {
               const listRes = await controller.list({}, new AbortController().signal)
-              const items = (listRes.items || []).map((item) => {
+              
+              // 取得已归档会话集合
+              const archivedSet = new Set(workspaceRegistry?.archivedSessionIds || [])
+
+              // 取得所有工作区信息，构建 session -> workspace 映射与 cwd -> workspace 映射
+              const sessionToWorkspace = new Map()
+              const cwdToWorkspace = new Map()
+
+              if (workspaceRegistry?.list) {
+                try {
+                  const wsList = workspaceRegistry.list()
+                  for (const ws of wsList) {
+                    if (ws.path) {
+                      cwdToWorkspace.set(ws.path, { id: ws.id, title: ws.title, path: ws.path })
+                    }
+                    for (const sId of ws.sessionIds || []) {
+                      sessionToWorkspace.set(sId, { id: ws.id, title: ws.title, path: ws.path })
+                    }
+                  }
+                } catch {
+                  // ignore
+                }
+              }
+
+              const items = []
+              for (const item of listRes.items || []) {
+                // 排除已归档的会话
+                if (archivedSet.has(item.sessionId)) {
+                  continue
+                }
+
                 const title =
                   item.projections?.values?.title ||
                   item.sessionId.slice(0, 18)
-                return {
+
+                // 关联工作区
+                const ws =
+                  sessionToWorkspace.get(item.sessionId) ||
+                  (item.cwd ? cwdToWorkspace.get(item.cwd) : undefined)
+
+                const workspaceTitle = ws?.title || (item.cwd ? item.cwd.split('/').pop() : '未分组')
+
+                items.push({
                   sessionId: item.sessionId,
                   title: String(title),
                   updatedAt: item.updatedAt,
                   running: item.running,
                   blank: item.blank,
                   cwd: item.cwd,
+                  workspaceId: ws?.id || null,
+                  workspaceTitle,
                   dshUrl: `http://127.0.0.1:3080/session/${item.sessionId}`,
-                }
-              })
-              // 按最近更新时间倒序排
+                })
+              }
+
+              // 按最近更新时间倒序排（保持扁平排序）
               items.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
               res.end(JSON.stringify({ ok: true, items }))
@@ -263,10 +305,11 @@ export function apply(ctx) {
 
               // 读取 session state
               const state = await controller.state({ sessionId }, new AbortController().signal)
-              // 读取 events 历史
+
+              // 关键修复：SessionAddress 规范对象为 { kind: 'session', sessionId }
               const eventsPage = await controller.events(
                 {
-                  address: { kind: 'session', id: sessionId },
+                  address: { kind: 'session', sessionId },
                   maxMessages: 50,
                 },
                 new AbortController().signal

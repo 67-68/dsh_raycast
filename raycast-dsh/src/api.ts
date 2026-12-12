@@ -13,6 +13,8 @@ export interface SessionItem {
   running: boolean;
   blank: boolean;
   cwd?: string;
+  workspaceId?: string | null;
+  workspaceTitle?: string;
   dshUrl: string;
 }
 
