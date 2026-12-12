@@ -1,42 +1,198 @@
 import { getPreferenceValues } from "@raycast/api";
+import fs from "node:fs/promises";
 
 export interface Preferences {
   dshHost?: string;
   agentPreset?: string;
 }
 
-export interface NewChatResponse {
+export interface SessionItem {
+  sessionId: string;
+  title: string;
+  updatedAt: number;
+  running: boolean;
+  blank: boolean;
+  cwd?: string;
+  dshUrl: string;
+}
+
+export interface ModelOption {
+  provider: string;
+  providerName: string;
+  model: string;
+  modelName: string;
+  description?: string;
+}
+
+export interface AgentStatus {
+  stateKind: "generating" | "writing" | "searching" | "executing" | "idle" | "unknown";
+  detail: string;
+}
+
+export interface ConversationMessage {
+  role: "user" | "assistant" | "tool";
+  content: string;
+  time?: number;
+  images?: string[];
+}
+
+export interface SessionDetailResponse {
   ok: boolean;
-  sessionId?: string;
-  reason?: "idle" | "input-required" | "timeout";
-  reply?: string;
-  dshUrl?: string;
+  sessionId: string;
+  running: boolean;
+  status: AgentStatus;
+  messages: ConversationMessage[];
+  dshUrl: string;
   error?: string;
 }
 
-export async function sendToDsh(prompt: string): Promise<NewChatResponse> {
+export interface ImageData {
+  mediaType: string;
+  data: string; // base64
+  name?: string;
+}
+
+function getBaseUrl(): string {
   const prefs = getPreferenceValues<Preferences>();
-  const host = (prefs.dshHost || "http://127.0.0.1:3080").replace(/\/+$/, "");
-  const preset = prefs.agentPreset || "standard";
+  return (prefs.dshHost || "http://127.0.0.1:3080").replace(/\/+$/, "");
+}
 
-  const url = `${host}/raycast/new-chat`;
+/**
+ * 获取所有会话列表（按时间倒序）
+ */
+export async function fetchSessions(): Promise<SessionItem[]> {
+  const baseUrl = getBaseUrl();
+  const res = await fetch(`${baseUrl}/raycast/sessions`);
+  if (!res.ok) {
+    throw new Error(`Failed to list sessions: ${res.statusText}`);
+  }
+  const data = (await res.json()) as { ok: boolean; items?: SessionItem[]; error?: string };
+  if (!data.ok) {
+    throw new Error(data.error || "Failed to list sessions");
+  }
+  return data.items || [];
+}
 
-  const res = await fetch(url, {
+/**
+ * 获取所有可用模型与默认模型
+ */
+export async function fetchModels(): Promise<{
+  defaultModel?: { provider: string; model: string };
+  models: ModelOption[];
+}> {
+  const baseUrl = getBaseUrl();
+  const res = await fetch(`${baseUrl}/raycast/models`);
+  if (!res.ok) {
+    throw new Error(`Failed to load models: ${res.statusText}`);
+  }
+  const data = (await res.json()) as {
+    ok: boolean;
+    defaultModel?: { provider: string; model: string };
+    models?: ModelOption[];
+    error?: string;
+  };
+  if (!data.ok) {
+    throw new Error(data.error || "Failed to load models");
+  }
+  return {
+    defaultModel: data.defaultModel,
+    models: data.models || [],
+  };
+}
+
+/**
+ * 切换指定会话的模型
+ */
+export async function selectSessionModel(
+  sessionId: string,
+  provider: string,
+  model: string
+): Promise<void> {
+  const baseUrl = getBaseUrl();
+  const res = await fetch(`${baseUrl}/raycast/select-model`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId, provider, model }),
+  });
+  const data = (await res.json()) as { ok: boolean; error?: string };
+  if (!data.ok) {
+    throw new Error(data.error || "Failed to select model");
+  }
+}
+
+/**
+ * 获取会话详情、消息历史与当前 agent 实时状态
+ */
+export async function fetchSessionDetail(sessionId: string): Promise<SessionDetailResponse> {
+  const baseUrl = getBaseUrl();
+  const res = await fetch(`${baseUrl}/raycast/session-detail?sessionId=${encodeURIComponent(sessionId)}`);
+  if (!res.ok) {
+    throw new Error(`Failed to get session detail: ${res.statusText}`);
+  }
+  const data = (await res.json()) as SessionDetailResponse;
+  if (!data.ok) {
+    throw new Error(data.error || "Failed to get session detail");
+  }
+  return data;
+}
+
+/**
+ * 投递消息（支持指定已有会话或新建会话，支持图片与模型切换）
+ */
+export async function sendPrompt(params: {
+  sessionId?: string;
+  prompt: string;
+  images?: ImageData[];
+  agentPreset?: string;
+  modelSelection?: { provider: string; model: string };
+}): Promise<{ ok: boolean; sessionId: string; dshUrl: string }> {
+  const baseUrl = getBaseUrl();
+  const prefs = getPreferenceValues<Preferences>();
+
+  const res = await fetch(`${baseUrl}/raycast/prompt`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      prompt,
-      agentPreset: preset,
-      timeoutMs: 40000,
+      sessionId: params.sessionId,
+      prompt: params.prompt,
+      images: params.images,
+      agentPreset: params.agentPreset || prefs.agentPreset || "standard",
+      modelSelection: params.modelSelection,
     }),
   });
 
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+  const data = (await res.json()) as {
+    ok: boolean;
+    sessionId?: string;
+    dshUrl?: string;
+    error?: string;
+  };
+
+  if (!data.ok || !data.sessionId) {
+    throw new Error(data.error || "Failed to send prompt");
   }
 
-  return (await res.json()) as NewChatResponse;
+  return {
+    ok: true,
+    sessionId: data.sessionId,
+    dshUrl: data.dshUrl || `${baseUrl}/session/${data.sessionId}`,
+  };
+}
+
+/**
+ * 从本地路径或剪贴板文件读取图片为 Base64
+ */
+export async function readImageFileAsBase64(filePath: string): Promise<ImageData> {
+  const cleanPath = filePath.replace(/^file:\/\//, "").trim();
+  const buffer = await fs.readFile(cleanPath);
+  let mediaType = "image/png";
+  if (cleanPath.endsWith(".jpg") || cleanPath.endsWith(".jpeg")) mediaType = "image/jpeg";
+  if (cleanPath.endsWith(".webp")) mediaType = "image/webp";
+  if (cleanPath.endsWith(".gif")) mediaType = "image/gif";
+
+  return {
+    mediaType,
+    data: buffer.toString("base64"),
+    name: cleanPath.split("/").pop() || "image.png",
+  };
 }

@@ -2,16 +2,30 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "dsh-quick-chat",
   "title": "DSH Quick Chat",
-  "description": "Quickly create a new conversation in DeepSeek Harness and view response",
+  "description": "Quickly create, search, and continue DeepSeek Harness conversations in Raycast",
   "icon": "icon.png",
   "author": "a67_68",
   "license": "MIT",
   "commands": [
     {
-      "name": "index",
+      "name": "new-chat",
       "title": "New DSH Chat",
       "subtitle": "DeepSeek Harness",
-      "description": "Start a new conversation in DSH and get fast feedback",
+      "description": "Start a new conversation in DSH with model selection and image support",
+      "mode": "view"
+    },
+    {
+      "name": "search-chat",
+      "title": "Search DSH Chat",
+      "subtitle": "DeepSeek Harness",
+      "description": "Search and open recent DSH conversations",
+      "mode": "view"
+    },
+    {
+      "name": "open-last-chat",
+      "title": "Open Last DSH Chat",
+      "subtitle": "DeepSeek Harness",
+      "description": "Directly jump into your most recent DSH conversation",
       "mode": "view"
     }
   ],

@@ -18,12 +18,20 @@ type ExtensionPreferences = {
 declare type Preferences = ExtensionPreferences
 
 declare namespace Preferences {
-  /** Preferences accessible in the `index` command */
-  export type Index = ExtensionPreferences & {}
+  /** Preferences accessible in the `new-chat` command */
+  export type NewChat = ExtensionPreferences & {}
+  /** Preferences accessible in the `search-chat` command */
+  export type SearchChat = ExtensionPreferences & {}
+  /** Preferences accessible in the `open-last-chat` command */
+  export type OpenLastChat = ExtensionPreferences & {}
 }
 
 declare namespace Arguments {
-  /** Arguments passed to the `index` command */
-  export type Index = {}
+  /** Arguments passed to the `new-chat` command */
+  export type NewChat = {}
+  /** Arguments passed to the `search-chat` command */
+  export type SearchChat = {}
+  /** Arguments passed to the `open-last-chat` command */
+  export type OpenLastChat = {}
 }
 
